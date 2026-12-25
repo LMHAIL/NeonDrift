@@ -1,0 +1,760 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport"
+content="width=device-width,initial-scale=1,maximum-scale=1">
+<title>NEON DRIFT: GALAXY EDITION</title>
+<style>
+*{box-sizing:border-box}
+html,body{
+ margin:0;width:100%;height:100%;
+ overflow:hidden;background:#02030c;
+ color:white;font-family:Arial,sans-serif;
+}
+canvas{
+ display:block;width:100%;height:100%;
+ touch-action:none;
+}
+#hud{
+ position:fixed;top:0;left:0;right:0;
+ display:flex;align-items:center;
+ justify-content:space-between;
+ padding:14px 12px;
+ font-size:14px;font-weight:bold;
+ color:#9ff;text-shadow:0 0 12px cyan;
+ pointer-events:none;
+}
+#pause{
+ pointer-events:auto;
+ padding:8px 12px;
+ font-size:17px;
+}
+#menu{
+ position:fixed;inset:0;
+ display:flex;align-items:center;
+ justify-content:center;
+ background:#020412e8;padding:20px;
+}
+.panel{
+ width:100%;max-width:400px;
+ padding:28px 20px;text-align:center;
+ background:linear-gradient(145deg,#15234a,#090d24);
+ border:2px solid #48eaff;
+ border-radius:24px;
+ box-shadow:0 0 50px #00ccff55;
+}
+h1{
+ color:#8fffff;font-size:36px;
+ text-shadow:0 0 25px cyan;
+ margin:0 0 15px;
+}
+p{color:#d0e4ff;line-height:1.7}
+button{
+ background:linear-gradient(90deg,#00ffff,#a875ff);
+ color:#071022;border:0;border-radius:30px;
+ padding:14px 26px;font-size:18px;
+ font-weight:bold;cursor:pointer;
+ touch-action:manipulation;
+}
+#tip{
+ position:fixed;bottom:14px;width:100%;
+ text-align:center;font-size:12px;
+ color:#a5bddd;pointer-events:none;
+}
+</style>
+</head>
+<body>
+
+<canvas id="game"></canvas>
+
+<div id="hud">
+ <span id="score">SCORE 0</span>
+ <span id="health">❤️❤️❤️</span>
+ <button id="pause">Ⅱ</button>
+</div>
+
+<div id="tip">
+ DRAG TO FLY • COLLECT CRYSTALS • DODGE ASTEROIDS
+</div>
+
+<div id="menu">
+ <div class="panel">
+  <h1 id="title">🚀 NEON DRIFT</h1>
+  <p id="message">
+   🌌 GALAXY EDITION<br><br>
+   Fly through a dangerous asteroid field.<br>
+   Collect glowing crystals.<br>
+   Survive the cosmic storm!<br><br>
+   💀 Featuring a cinematic death animation!
+  </p>
+  <button id="start">▶ START GAME</button>
+  <p id="best"></p>
+ </div>
+</div>
+
+<script>
+"use strict";
+
+const canvas=document.getElementById("game");
+const ctx=canvas.getContext("2d");
+const menu=document.getElementById("menu");
+const title=document.getElementById("title");
+const message=document.getElementById("message");
+const start=document.getElementById("start");
+const scoreUI=document.getElementById("score");
+const healthUI=document.getElementById("health");
+const bestUI=document.getElementById("best");
+const pauseBtn=document.getElementById("pause");
+
+let W=0,H=0,DPR=1;
+let state="menu";
+let player=null;
+let asteroids=[],crystals=[],particles=[];
+let stars=[],nebulae=[];
+let keys={},touch=null;
+let score=0,lives=3,frame=0,spawnTimer=0;
+let best=0,lastTime=0;
+let death=null;
+
+try{
+ best=Number(localStorage.getItem("galaxyBest"))||0;
+}catch(e){}
+bestUI.textContent="BEST SCORE: "+best;
+
+function random(a,b){
+ return a+Math.random()*(b-a);
+}
+function clamp(v,a,b){
+ return Math.max(a,Math.min(b,v));
+}
+function easeOut(t){
+ return 1-Math.pow(1-t,3);
+}
+
+function resize(){
+ W=innerWidth;H=innerHeight;
+ DPR=Math.min(devicePixelRatio||1,2);
+ canvas.width=Math.floor(W*DPR);
+ canvas.height=Math.floor(H*DPR);
+ ctx.setTransform(DPR,0,0,DPR,0,0);
+
+ stars=[];
+ for(let i=0;i<140;i++){
+  stars.push({
+   x:random(0,W),y:random(0,H),
+   r:random(.4,1.8),
+   speed:random(.3,2.4),
+   alpha:random(.3,1)
+  });
+ }
+ nebulae=[];
+ for(let i=0;i<8;i++){
+  nebulae.push({
+   x:random(0,W),y:random(0,H),
+   r:random(100,250),
+   color:i%2?"0,110,180":"90,40,180"
+  });
+ }
+ if(player){
+  player.x=clamp(player.x,20,W-20);
+  player.y=clamp(player.y,45,H-25);
+ }
+}
+addEventListener("resize",resize);
+resize();
+
+function updateHUD(){
+ scoreUI.textContent="SCORE "+score;
+ healthUI.textContent="❤️".repeat(lives);
+}
+
+function startGame(){
+ player={
+  x:W/2,y:H*.75,
+  radius:18,shield:0,tilt:0
+ };
+ asteroids=[];crystals=[];particles=[];
+ score=0;lives=3;frame=0;spawnTimer=0;
+ touch=null;death=null;
+ state="playing";
+ menu.style.display="none";
+ pauseBtn.textContent="Ⅱ";
+ updateHUD();
+}
+
+function showMenu(t,m,b){
+ title.textContent=t;
+ message.innerHTML=m;
+ start.textContent=b;
+ bestUI.textContent="BEST SCORE: "+best;
+ menu.style.display="flex";
+}
+
+function finishGame(){
+ state="over";
+ if(score>best){
+  best=score;
+  try{
+   localStorage.setItem("galaxyBest",best);
+  }catch(e){}
+ }
+ showMenu(
+  "💀 GAME OVER",
+  "🚀 YOUR SHIP WAS DESTROYED!<br>"+
+  "FINAL SCORE: "+score+
+  "<br>BEST SCORE: "+best,
+  "↻ PLAY AGAIN"
+ );
+}
+
+function togglePause(){
+ if(state==="playing"){
+  state="paused";
+  showMenu("PAUSED","Take a break, pilot!","▶ RESUME");
+  pauseBtn.textContent="▶";
+ }else if(state==="paused"){
+  state="playing";
+  menu.style.display="none";
+  pauseBtn.textContent="Ⅱ";
+ }
+}
+
+start.addEventListener("click",()=>{
+ if(state==="paused")togglePause();
+ else startGame();
+});
+pauseBtn.addEventListener("click",togglePause);
+
+addEventListener("keydown",e=>{
+ keys[e.key.toLowerCase()]=true;
+ if(["ArrowUp","ArrowDown","ArrowLeft",
+     "ArrowRight"," "].includes(e.key)){
+  e.preventDefault();
+ }
+ if(e.code==="Space"&&!e.repeat)togglePause();
+});
+addEventListener("keyup",e=>{
+ keys[e.key.toLowerCase()]=false;
+});
+
+canvas.addEventListener("pointerdown",e=>{
+ touch={x:e.clientX,y:e.clientY};
+ try{canvas.setPointerCapture(e.pointerId)}catch(err){}
+});
+canvas.addEventListener("pointermove",e=>{
+ if(touch){
+  touch.x=e.clientX;
+  touch.y=e.clientY;
+ }
+});
+canvas.addEventListener("pointerup",()=>touch=null);
+canvas.addEventListener("pointercancel",()=>touch=null);
+
+// ROCK TEXTURE
+function makeRock(){
+ const c=document.createElement("canvas");
+ c.width=c.height=128;
+ const g=c.getContext("2d");
+ const grad=g.createRadialGradient(42,35,5,64,64,65);
+ grad.addColorStop(0,"#b0a5a0");
+ grad.addColorStop(.4,"#70676d");
+ grad.addColorStop(.8,"#383542");
+ grad.addColorStop(1,"#171722");
+ g.fillStyle=grad;
+ g.beginPath();
+ g.arc(64,64,60,0,Math.PI*2);
+ g.fill();
+
+ for(let i=0;i<350;i++){
+  let x=random(5,123),y=random(5,123);
+  if(Math.hypot(x-64,y-64)>58)continue;
+  g.fillStyle=Math.random()>.5?
+   "#c0b0a044":"#05050a66";
+  g.beginPath();
+  g.arc(x,y,random(.5,3),0,Math.PI*2);
+  g.fill();
+ }
+ for(let i=0;i<13;i++){
+  let x=random(25,103),y=random(25,103);
+  let r=random(4,13);
+  if(Math.hypot(x-64,y-64)>48)continue;
+  g.fillStyle="#17141b99";
+  g.beginPath();
+  g.ellipse(x,y,r,r*.75,0,0,Math.PI*2);
+  g.fill();
+  g.strokeStyle="#d2bfc055";
+  g.lineWidth=2;
+  g.beginPath();
+  g.arc(x-1,y-1,r,Math.PI,Math.PI*1.8);
+  g.stroke();
+ }
+ return c;
+}
+const rockTexture=makeRock();
+
+function explosion(x,y,color,count=25){
+ for(let i=0;i<count;i++){
+  let a=random(0,Math.PI*2);
+  let s=random(1,7);
+  let life=random(20,45);
+  particles.push({
+   x,y,vx:Math.cos(a)*s,
+   vy:Math.sin(a)*s,
+   life,max:life,
+   size:random(2,6),color
+  });
+ }
+}
+
+function spawnObject(){
+ if(Math.random()<.38){
+  crystals.push({
+   x:random(25,Math.max(26,W-25)),
+   y:-35,size:random(12,17),
+   speed:random(2.5,4),rotation:0
+  });
+ }else{
+  asteroids.push({
+   x:random(30,Math.max(31,W-30)),
+   y:-50,size:random(20,35),
+   speed:random(3,5),
+   rotation:random(0,6),
+   spin:random(-.035,.035)
+  });
+ }
+}
+
+function beginDeath(){
+ if(state!=="playing")return;
+ state="dying";
+ touch=null;
+ death={
+  time:0,
+  x:player.x,
+  y:player.y,
+  keys:["W","A","S","D","↑","↓"].map((label,i)=>({
+   label,angle:i*Math.PI/3,
+   distance:Math.max(W,H)*.65,
+   delay:i*.085
+  })),
+  debris:[]
+ };
+ for(let i=0;i<35;i++){
+  let a=random(0,Math.PI*2);
+  death.debris.push({
+   a,speed:random(2,9),
+   size:random(2,8),
+   color:i%2?"#63ffff":"#bd6bff"
+  });
+ }
+}
+
+function update(dt){
+ if(state==="dying"){
+  death.time+=dt;
+  if(death.time>=210){
+   finishGame();
+  }
+  return;
+ }
+ if(state!=="playing")return;
+
+ frame+=dt;
+ spawnTimer-=dt;
+ if(spawnTimer<=0){
+  spawnObject();
+  spawnTimer=Math.max(10,30-frame/250);
+ }
+
+ let dx=(keys.d||keys.arrowright?1:0)-
+        (keys.a||keys.arrowleft?1:0);
+ let dy=(keys.s||keys.arrowdown?1:0)-
+        (keys.w||keys.arrowup?1:0);
+
+ if(touch){
+  player.x+=(touch.x-player.x)*Math.min(.2*dt,1);
+  player.y+=(touch.y-player.y)*Math.min(.2*dt,1);
+  player.tilt+=(clamp((touch.x-player.x)/100,-.2,.2)
+   -player.tilt)*.1;
+ }else{
+  let len=Math.hypot(dx,dy)||1;
+  player.x+=dx/len*6*dt;
+  player.y+=dy/len*6*dt;
+  player.tilt+=(dx*.2-player.tilt)*.1;
+ }
+ player.x=clamp(player.x,20,W-20);
+ player.y=clamp(player.y,45,H-25);
+ player.shield=Math.max(0,player.shield-dt);
+
+ for(let i=asteroids.length-1;i>=0;i--){
+  let a=asteroids[i];
+  a.y+=a.speed*(1+frame/1800)*dt;
+  a.rotation+=a.spin*dt;
+
+  if(Math.hypot(a.x-player.x,a.y-player.y)<
+     a.size*.8+player.radius){
+   if(player.shield<=0){
+    lives--;
+    player.shield=85;
+    explosion(player.x,player.y,"#ff5588",35);
+    updateHUD();
+   }
+   asteroids.splice(i,1);
+   if(lives<=0){
+    beginDeath();
+    return;
+   }
+  }else if(a.y>H+60){
+   asteroids.splice(i,1);
+  }
+ }
+
+ for(let i=crystals.length-1;i>=0;i--){
+  let c=crystals[i];
+  c.y+=c.speed*dt;
+  c.rotation+=.035*dt;
+  if(Math.hypot(c.x-player.x,c.y-player.y)<
+     c.size+player.radius){
+   score+=10;
+   explosion(c.x,c.y,"#00ffff",25);
+   crystals.splice(i,1);
+   updateHUD();
+  }else if(c.y>H+30){
+   crystals.splice(i,1);
+  }
+ }
+
+ for(let i=particles.length-1;i>=0;i--){
+  let p=particles[i];
+  p.x+=p.vx*dt;
+  p.y+=p.vy*dt;
+  p.life-=dt;
+  if(p.life<=0)particles.splice(i,1);
+ }
+}
+
+function drawBackground(dt){
+ ctx.fillStyle="#02030c";
+ ctx.fillRect(0,0,W,H);
+
+ for(let n of nebulae){
+  let g=ctx.createRadialGradient(
+   n.x,n.y,0,n.x,n.y,n.r
+  );
+  g.addColorStop(0,"rgba("+n.color+",.22)");
+  g.addColorStop(1,"rgba("+n.color+",0)");
+  ctx.fillStyle=g;
+  ctx.fillRect(n.x-n.r,n.y-n.r,n.r*2,n.r*2);
+ }
+
+ for(let s of stars){
+  if(state==="playing")s.y+=s.speed*dt;
+  if(s.y>H){s.y=0;s.x=random(0,W);}
+  ctx.globalAlpha=s.alpha;
+  ctx.fillStyle="#d9f4ff";
+  ctx.shadowColor="#6acaff";
+  ctx.shadowBlur=s.r*3;
+  ctx.beginPath();
+  ctx.arc(s.x,s.y,s.r,0,Math.PI*2);
+  ctx.fill();
+ }
+ ctx.globalAlpha=1;
+ ctx.shadowBlur=0;
+}
+
+function drawAsteroids(){
+ for(let a of asteroids){
+  ctx.save();
+  ctx.translate(a.x,a.y);
+  ctx.rotate(a.rotation);
+  ctx.shadowColor="#ff6677";
+  ctx.shadowBlur=13;
+  ctx.drawImage(
+   rockTexture,
+   -a.size,-a.size,a.size*2,a.size*2
+  );
+  ctx.restore();
+ }
+}
+
+function drawCrystals(){
+ for(let c of crystals){
+  ctx.save();
+  ctx.translate(c.x,c.y);
+  ctx.rotate(c.rotation);
+  ctx.shadowColor="#00ffff";
+  ctx.shadowBlur=25;
+
+  let g=ctx.createLinearGradient(
+   -c.size,-c.size,c.size,c.size
+  );
+  g.addColorStop(0,"#ffffff");
+  g.addColorStop(.35,"#6affff");
+  g.addColorStop(1,"#0077ff");
+  ctx.fillStyle=g;
+  ctx.strokeStyle="#cfffff";
+  ctx.lineWidth=2;
+
+  ctx.beginPath();
+  ctx.moveTo(0,-c.size);
+  ctx.lineTo(c.size*.75,0);
+  ctx.lineTo(0,c.size);
+  ctx.lineTo(-c.size*.75,0);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.strokeStyle="#ffffff99";
+  ctx.beginPath();
+  ctx.moveTo(0,-c.size);
+  ctx.lineTo(0,c.size);
+  ctx.moveTo(-c.size*.75,0);
+  ctx.lineTo(c.size*.75,0);
+  ctx.stroke();
+  ctx.restore();
+ }
+}
+
+function drawShip(x,y,tilt=0,scale=1,glow=0){
+ ctx.save();
+ ctx.translate(x,y);
+ ctx.rotate(tilt);
+ ctx.scale(scale,scale);
+
+ // Engines
+ for(let side of [-1,1]){
+  let flame=ctx.createLinearGradient(0,12,0,48);
+  flame.addColorStop(0,"#ffffff");
+  flame.addColorStop(.3,"#00ffff");
+  flame.addColorStop(1,"#642aff00");
+  ctx.fillStyle=flame;
+  ctx.shadowColor="#00ccff";
+  ctx.shadowBlur=25+glow;
+  ctx.beginPath();
+  ctx.moveTo(side*9,13);
+  ctx.lineTo(side*9+5,random(30,48));
+  ctx.lineTo(side*9-5,13);
+  ctx.fill();
+ }
+
+ let metal=ctx.createLinearGradient(-20,0,20,0);
+ metal.addColorStop(0,"#35445f");
+ metal.addColorStop(.25,"#8faac4");
+ metal.addColorStop(.5,"#e1f5ff");
+ metal.addColorStop(.75,"#7088aa");
+ metal.addColorStop(1,"#26364d");
+
+ ctx.shadowBlur=12+glow;
+ ctx.shadowColor="#00eaff";
+ ctx.fillStyle=metal;
+ ctx.beginPath();
+ ctx.moveTo(0,-29);
+ ctx.lineTo(13,-8);
+ ctx.lineTo(25,18);
+ ctx.lineTo(8,13);
+ ctx.lineTo(0,19);
+ ctx.lineTo(-8,13);
+ ctx.lineTo(-25,18);
+ ctx.lineTo(-13,-8);
+ ctx.closePath();
+ ctx.fill();
+
+ ctx.strokeStyle="#16273e";
+ ctx.lineWidth=2;
+ ctx.beginPath();
+ ctx.moveTo(-13,-8);ctx.lineTo(-8,13);
+ ctx.moveTo(13,-8);ctx.lineTo(8,13);
+ ctx.stroke();
+
+ let glass=ctx.createLinearGradient(0,-19,0,8);
+ glass.addColorStop(0,"#e8ffff");
+ glass.addColorStop(.4,"#39caff");
+ glass.addColorStop(1,"#112b70");
+ ctx.fillStyle=glass;
+ ctx.shadowColor="#00ffff";
+ ctx.shadowBlur=12+glow;
+ ctx.beginPath();
+ ctx.ellipse(0,-6,7,13,0,0,Math.PI*2);
+ ctx.fill();
+ ctx.restore();
+}
+
+function drawParticles(){
+ for(let p of particles){
+  ctx.globalAlpha=Math.max(0,p.life/p.max);
+  ctx.fillStyle=p.color;
+  ctx.shadowColor=p.color;
+  ctx.shadowBlur=12;
+  ctx.beginPath();
+  ctx.arc(p.x,p.y,p.size,0,Math.PI*2);
+  ctx.fill();
+ }
+ ctx.globalAlpha=1;
+ ctx.shadowBlur=0;
+}
+
+// HAND-DRAWN STYLE KEY
+function drawKey(label,x,y,size,rotation){
+ ctx.save();
+ ctx.translate(x,y);
+ ctx.rotate(rotation);
+ ctx.shadowColor="#00ffff";
+ ctx.shadowBlur=25;
+ ctx.fillStyle="#142448";
+ ctx.strokeStyle="#64ffff";
+ ctx.lineWidth=3;
+ ctx.beginPath();
+ ctx.roundRect(-size/2,-size/2,size,size,7);
+ ctx.fill();
+ ctx.stroke();
+
+ ctx.fillStyle="#ffffff";
+ ctx.font="bold "+Math.max(8,size*.55)+"px Arial";
+ ctx.textAlign="center";
+ ctx.textBaseline="middle";
+ ctx.fillText(label,0,1);
+ ctx.restore();
+}
+
+// CINEMATIC DEATH ANIMATION
+function drawDeath(){
+ const d=death;
+ const p=clamp(d.time/210,0,1);
+ const x=d.x,y=d.y;
+
+ // Shaking camera
+ const shake=p>.45&&p<.85?8:2;
+ ctx.save();
+ ctx.translate(
+  random(-shake,shake),
+  random(-shake,shake)
+ );
+
+ // Keyframes: keys spiral into the rocket
+ d.keys.forEach((key,i)=>{
+  const q=clamp((p-key.delay)/.45,0,1);
+  if(q>=1)return;
+  const e=easeOut(q);
+  const angle=key.angle+p*11;
+  const radius=key.distance*(1-e);
+  const kx=x+Math.cos(angle)*radius;
+  const ky=y+Math.sin(angle)*radius;
+  drawKey(
+   key.label,kx,ky,
+   Math.max(6,42*(1-e*.8)),
+   p*12+i
+  );
+ });
+
+ // Rocket shakes, stretches and overloads
+ if(p<.73){
+  const wobble=Math.sin(d.time*.35)*p*.3;
+  const pulse=1+Math.sin(d.time*.2)*p*.12;
+  drawShip(
+   x,y,wobble,
+   pulse,Math.floor(p*65)
+  );
+
+  // Electrical rings
+  if(p>.35){
+   ctx.strokeStyle="rgba(90,255,255,.7)";
+   ctx.lineWidth=3;
+   ctx.shadowColor="#00ffff";
+   ctx.shadowBlur=20;
+   for(let i=0;i<3;i++){
+    const r=25+i*14+Math.sin(d.time*.2+i)*6;
+    ctx.beginPath();
+    ctx.arc(x,y,r,0,Math.PI*2);
+    ctx.stroke();
+   }
+   ctx.shadowBlur=0;
+  }
+ }
+
+ // Final explosion
+ if(p>=.73){
+  const e=clamp((p-.73)/.27,0,1);
+  const radius=10+e*220;
+  const g=ctx.createRadialGradient(x,y,0,x,y,radius);
+  g.addColorStop(0,"rgba(255,255,255,"+(1-e)+")");
+  g.addColorStop(.25,"rgba(0,255,255,"+(.9-e*.7)+")");
+  g.addColorStop(.7,"rgba(150,40,255,"+(.5-e*.4)+")");
+  g.addColorStop(1,"rgba(0,0,0,0)");
+  ctx.fillStyle=g;
+  ctx.beginPath();
+  ctx.arc(x,y,radius,0,Math.PI*2);
+  ctx.fill();
+
+  // Flying ship fragments
+  for(let part of d.debris){
+   const distance=e*part.speed*28;
+   ctx.fillStyle=part.color;
+   ctx.shadowColor=part.color;
+   ctx.shadowBlur=15;
+   ctx.save();
+   ctx.translate(
+    x+Math.cos(part.a)*distance,
+    y+Math.sin(part.a)*distance
+   );
+   ctx.rotate(e*12+part.a);
+   ctx.fillRect(
+    -part.size/2,-part.size/2,
+    part.size,part.size*2
+   );
+   ctx.restore();
+  }
+  ctx.shadowBlur=0;
+ }
+
+ ctx.restore();
+
+ // White flash
+ if(p>.72&&p<.84){
+  ctx.fillStyle="rgba(255,255,255,"+
+   (1-Math.abs(p-.78)/.06)*.55+")";
+  ctx.fillRect(0,0,W,H);
+ }
+
+ // Fade to black
+ if(p>.88){
+  ctx.fillStyle="rgba(0,0,0,"+
+   clamp((p-.88)/.12,0,1)+")";
+  ctx.fillRect(0,0,W,H);
+ }
+}
+
+function draw(dt){
+ drawBackground(dt);
+ drawAsteroids();
+ drawCrystals();
+
+ if(state==="playing"||state==="paused"){
+  if(player){
+   ctx.globalAlpha=
+    player.shield>0&&Math.floor(frame/6)%2===0
+    ?.4:1;
+   drawShip(player.x,player.y,player.tilt);
+   ctx.globalAlpha=1;
+  }
+ }
+
+ drawParticles();
+
+ if(state==="dying"){
+  drawDeath();
+ }
+}
+
+function loop(time){
+ const dt=Math.min((time-lastTime)/16.67||1,2);
+ lastTime=time;
+ update(dt);
+ draw(dt);
+ requestAnimationFrame(loop);
+}
+
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
